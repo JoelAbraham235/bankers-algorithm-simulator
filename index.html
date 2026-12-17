@@ -1,0 +1,665 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Banker's algorithm simulator</title>
+<meta name="claude:search" content="An animated, interactive Banker's Algorithm simulator for deadlock avoidance. Edit the Allocation, Max and Available tables, then watch the safety algorithm check each process, release resources and build the safe sequence. Send resource requests and see them granted, made to wait or rolled back. Also called deadlock avoidance visualizer, operating systems safe state checker.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  /* Layout: header, one safety-check card (narration, controls, safe sequence), then
+     a two-column grid (editable process table | resource bars), then the request lab and a trace log. */
+  :root {
+    --bg: #f1f3f6; --panel: #ffffff; --panel2: #f5f7fa; --fg: #1c2430; --muted: #5b6675; --line: #d9dee6;
+    --accent: #2456a6; --accent-soft: #e1ebf9;
+    --good: #17794a; --good-soft: #dcf3e6; --bad: #b3261e; --bad-soft: #fbe4e2; --warn: #8a5a00; --warn-soft: #fbefd2;
+    --on-p: #ffffff;
+    --p0: hsl(212 55% 46%); --p1: hsl(158 55% 36%); --p2: hsl(32 70% 44%); --p3: hsl(330 55% 46%);
+    --p4: hsl(268 50% 50%); --p5: hsl(92 50% 36%); --p6: hsl(8 62% 48%); --p7: hsl(188 60% 36%);
+    --font-display: "Space Grotesk", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1217; --panel: #171b22; --panel2: #1d222b; --fg: #dce2ea; --muted: #8e99a8; --line: #2a313c;
+      --accent: #7db3ea; --accent-soft: #1c2b40;
+      --good: #5fd197; --good-soft: #153326; --bad: #ff8a80; --bad-soft: #3a1c1b; --warn: #f0c060; --warn-soft: #38290c;
+      --on-p: #0f1217;
+      --p0: hsl(212 70% 64%); --p1: hsl(158 55% 56%); --p2: hsl(32 80% 60%); --p3: hsl(330 65% 68%);
+      --p4: hsl(268 65% 72%); --p5: hsl(92 50% 58%); --p6: hsl(8 80% 68%); --p7: hsl(188 60% 56%);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1217; --panel: #171b22; --panel2: #1d222b; --fg: #dce2ea; --muted: #8e99a8; --line: #2a313c;
+    --accent: #7db3ea; --accent-soft: #1c2b40;
+    --good: #5fd197; --good-soft: #153326; --bad: #ff8a80; --bad-soft: #3a1c1b; --warn: #f0c060; --warn-soft: #38290c;
+    --on-p: #0f1217;
+    --p0: hsl(212 70% 64%); --p1: hsl(158 55% 56%); --p2: hsl(32 80% 60%); --p3: hsl(330 65% 68%);
+    --p4: hsl(268 65% 72%); --p5: hsl(92 50% 58%); --p6: hsl(8 80% 68%); --p7: hsl(188 60% 56%);
+    color-scheme: dark;
+  }
+  body {
+    background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; line-height: 1.45;
+    padding-block: 24px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  h1 { font-family: var(--font-display); font-size: 1.7rem; line-height: 1.15; margin: 0 0 4px; text-wrap: balance; }
+  h2 { font-family: var(--font-display); font-size: 1.05rem; margin: 0; }
+  .sub { color: var(--muted); font-size: 0.95rem; max-width: 68ch; margin: 0; }
+  .top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; }
+  .btn {
+    font-size: 0.9rem; color: var(--fg); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 6px; padding: 7px 12px; cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+  .btn.primary:hover:not(:disabled) { color: var(--panel); filter: brightness(1.08); }
+  .btn:focus-visible, .cell:focus-visible, select:focus-visible, input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .card > header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+
+  /* narration + controls */
+  .narr {
+    background: var(--panel2); border-left: 4px solid var(--accent); border-radius: 6px; padding: 12px 14px;
+    font-size: 1.02rem; min-height: 3.4em; display: flex; align-items: center;
+  }
+  .narr.good { border-color: var(--good); } .narr.bad { border-color: var(--bad); } .narr.warn { border-color: var(--warn); }
+  .narr b { font-family: var(--font-mono); font-weight: 600; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .speed { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .88rem; margin-left: auto; }
+  .speed input { width: 120px; accent-color: var(--accent); }
+  .verdict { border-radius: 8px; padding: 10px 14px; font-weight: 600; animation: slide .4s ease; }
+  .verdict.safe { background: var(--good-soft); color: var(--good); }
+  .verdict.unsafe { background: var(--bad-soft); color: var(--bad); }
+
+  /* safe sequence */
+  .seqwrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .lbl { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .07em; }
+  .seq { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .slot {
+    width: 44px; height: 36px; border: 1.5px dashed var(--line); border-radius: 8px; display: grid; place-items: center;
+    font-family: var(--font-mono); font-size: .85rem; color: var(--muted); position: relative; transition: border-color .3s;
+  }
+  .slot .sp { display: none; }
+  .slot.filled { border-style: solid; border-color: transparent; }
+  .slot.filled .si { display: none; }
+  .slot.filled .sp {
+    display: grid; place-items: center; position: absolute; inset: 0; border-radius: 8px; font-weight: 600;
+    color: var(--on-p); animation: pop .45s cubic-bezier(.3,1.5,.5,1);
+  }
+
+  /* layout grid */
+  .grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .tblwrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  th, td { padding: 4px 3px; text-align: center; white-space: nowrap; }
+  thead th { color: var(--muted); font-weight: 500; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; }
+  thead tr:first-child th { border-bottom: 1px solid var(--line); padding-bottom: 5px; }
+  .gs { border-left: 1px solid var(--line); }
+  th.pl { text-align: left; font-family: var(--font-mono); font-weight: 600; padding-right: 8px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; }
+  tbody tr { transition: background .3s; }
+  tbody tr.cur { background: var(--accent-soft); animation: rowpulse 1.1s ease-in-out infinite; }
+  tbody tr.done { opacity: .62; }
+  .cell {
+    width: 2.5em; text-align: center; font-family: var(--font-mono); font-size: .9rem; color: var(--fg);
+    background: var(--panel2); border: 1px solid transparent; border-radius: 5px; padding: 4px 0; -moz-appearance: textfield;
+  }
+  .cell::-webkit-outer-spin-button, .cell::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .cell:hover:not(:disabled) { border-color: var(--line); }
+  .cell.inv { border-color: var(--bad); background: var(--bad-soft); }
+  .cell:disabled { opacity: .7; }
+  .nd { font-family: var(--font-mono); font-weight: 600; transition: background .3s, color .3s; border-radius: 5px; min-width: 2em; }
+  .nd.neg { color: var(--bad); }
+  .nd.ok { background: var(--good-soft); color: var(--good); animation: pop .35s ease; }
+  .nd.bad { background: var(--bad-soft); color: var(--bad); animation: pop .35s ease; }
+  .pill { font-size: .75rem; padding: 2px 9px; border-radius: 999px; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); }
+  .pill.checking { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .pill.fin { background: var(--good-soft); color: var(--good); border-color: transparent; }
+  .pill.stuck { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+  tfoot th, tfoot td { padding-top: 10px; border-top: 1px solid var(--line); }
+  tfoot th { text-align: left; color: var(--muted); font-weight: 500; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+  .sizes { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; color: var(--muted); font-size: .85rem; }
+  .stepper { display: inline-flex; align-items: center; gap: 6px; }
+  .stepper .btn { padding: 2px 9px; font-size: 1rem; line-height: 1.3; }
+  .stepper output { font-family: var(--font-mono); color: var(--fg); min-width: 1.2em; text-align: center; }
+
+  /* resources */
+  .work { display: flex; flex-wrap: wrap; gap: 8px; }
+  .wchip { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; min-width: 62px; text-align: center; }
+  .wchip .l { display: block; color: var(--muted); font-size: .72rem; letter-spacing: .06em; }
+  .wchip .v { font-family: var(--font-mono); font-size: 1.5rem; font-weight: 600; display: inline-block; }
+  .wchip .v.bump { animation: pop .5s cubic-bezier(.3,1.6,.5,1); color: var(--accent); }
+  .bars { display: flex; flex-direction: column; gap: 12px; }
+  .bar .meta { display: flex; justify-content: space-between; font-size: .82rem; color: var(--muted); margin-bottom: 4px; }
+  .bar .meta b { color: var(--fg); font-family: var(--font-mono); }
+  .track { display: flex; height: 24px; border-radius: 6px; background: var(--line); overflow: hidden; }
+  .track > div { height: 100%; width: 0; flex: none; transition: width .85s cubic-bezier(.4,0,.2,1); }
+  .track .pool {
+    background: repeating-linear-gradient(45deg, var(--accent) 0 6px, color-mix(in srgb, var(--accent) 72%, var(--panel)) 6px 12px);
+    margin-left: auto;
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .78rem; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+
+  /* request lab */
+  .reqrow { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; }
+  .reqrow label { display: flex; flex-direction: column; gap: 3px; font-size: .78rem; color: var(--muted); }
+  select { font: inherit; font-size: .92rem; color: var(--fg); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .steps li { display: grid; grid-template-columns: 24px auto 1fr; gap: 8px; align-items: baseline; padding: 8px 10px; border-radius: 8px; background: var(--panel2); color: var(--muted); font-size: .92rem; }
+  .steps .ic { font-family: var(--font-mono); text-align: center; }
+  .steps .dt { font-family: var(--font-mono); font-size: .82rem; }
+  .steps li.st-active { color: var(--fg); background: var(--accent-soft); }
+  .steps li.st-active .ic { display: inline-block; width: 12px; height: 12px; margin: 3px auto; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; font-size: 0; }
+  .steps li.st-pass { color: var(--fg); } .steps li.st-pass .ic { color: var(--good); font-weight: 700; }
+  .steps li.st-fail { color: var(--fg); background: var(--bad-soft); } .steps li.st-fail .ic { color: var(--bad); font-weight: 700; }
+  .banner { border-radius: 8px; padding: 10px 14px; font-weight: 600; animation: slide .4s ease; }
+  .banner.good { background: var(--good-soft); color: var(--good); } .banner.bad { background: var(--bad-soft); color: var(--bad); }
+  .banner.warn { background: var(--warn-soft); color: var(--warn); }
+  details.card summary { cursor: pointer; font-family: var(--font-display); font-weight: 500; }
+  #log { font-family: var(--font-mono); font-size: .8rem; max-height: 240px; overflow: auto; display: flex; flex-direction: column; gap: 3px; margin-top: 10px; color: var(--muted); }
+  #log div:last-child { color: var(--fg); }
+  .hint { color: var(--muted); font-size: .85rem; margin: 0; }
+
+  @keyframes pop { from { transform: scale(.6); opacity: .2; } to { transform: scale(1); opacity: 1; } }
+  @keyframes slide { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes rowpulse { 0%, 100% { box-shadow: inset 3px 0 0 var(--accent); } 50% { box-shadow: inset 6px 0 0 var(--accent); } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition-duration: .01s !important; }
+  }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Banker's algorithm simulator</h1>
+      <p class="sub">Deadlock avoidance, step by step. Pick a scenario, edit any number in the table, then watch the safety algorithm look for a safe sequence.</p>
+    </div>
+    <div class="seg" id="scen" role="group" aria-label="Scenario">
+      <button class="btn" data-sc="ex1" type="button">Textbook (safe)</button>
+      <button class="btn" data-sc="ex2" type="button">Unsafe example</button>
+      <button class="btn" data-sc="rand" type="button">Random</button>
+    </div>
+  </header>
+
+  <section class="card" aria-label="Safety algorithm">
+    <header><h2>Safety algorithm</h2><span class="lbl">Work starts as Available</span></header>
+    <div class="narr" id="narr" aria-live="polite"></div>
+    <div class="ctrls">
+      <button class="btn" id="bStep" type="button">Step</button>
+      <button class="btn primary" id="bPlay" type="button">Play</button>
+      <button class="btn" id="bReset" type="button">Reset</button>
+      <label class="speed">Speed <input id="spd" type="range" min="0.5" max="3" step="0.25" value="1" aria-label="Animation speed"><span id="spdv">1x</span></label>
+    </div>
+    <div class="seqwrap"><span class="lbl">Safe sequence</span><div class="seq" id="seq"></div></div>
+    <div class="verdict" id="verdict" hidden></div>
+  </section>
+
+  <div class="grid">
+    <section class="card" aria-label="Processes">
+      <header>
+        <h2>Processes</h2>
+        <div class="sizes">
+          <span class="stepper">Processes <button class="btn" id="pm" type="button" aria-label="Fewer processes">-</button><output id="pn">5</output><button class="btn" id="pp" type="button" aria-label="More processes">+</button></span>
+          <span class="stepper">Resources <button class="btn" id="rm" type="button" aria-label="Fewer resources">-</button><output id="rn">3</output><button class="btn" id="rp" type="button" aria-label="More resources">+</button></span>
+        </div>
+      </header>
+      <div class="tblwrap"><table id="tbl"></table></div>
+      <p class="hint">Need = Max - Allocation. Every Allocation, Max and Available cell is editable (0 to 99). A red cell means Allocation is above Max.</p>
+    </section>
+
+    <section class="card" aria-label="Resources">
+      <header><h2>Resources</h2><span class="lbl" id="wcap">Available</span></header>
+      <div class="work" id="work"></div>
+      <div class="bars" id="bars"></div>
+      <div class="legend" id="legend"></div>
+    </section>
+  </div>
+
+  <section class="card" aria-label="Resource request">
+    <header><h2>Send a resource request</h2><span class="lbl">Resource-request algorithm</span></header>
+    <div class="reqrow">
+      <label>Process <select id="rproc"></select></label>
+      <div class="reqrow" id="rin"></div>
+      <button class="btn primary" id="rsend" type="button">Send request</button>
+    </div>
+    <ol class="steps" id="rsteps">
+      <li id="rs1"><span class="ic">·</span><span class="tx">Request is within Need</span><span class="dt"></span></li>
+      <li id="rs2"><span class="ic">·</span><span class="tx">Request is within Available</span><span class="dt"></span></li>
+      <li id="rs3"><span class="ic">·</span><span class="tx">Pretend to allocate</span><span class="dt"></span></li>
+      <li id="rs4"><span class="ic">·</span><span class="tx">New state is safe</span><span class="dt"></span></li>
+    </ol>
+    <div class="banner" id="rres" hidden></div>
+  </section>
+
+  <details class="card">
+    <summary>Trace log</summary>
+    <div id="log" role="log"></div>
+  </details>
+</div>
+
+<script>
+(function () {
+  var MAXP = 8, MAXR = 5;
+  var EX1 = { n: 5, m: 3,
+    A: [[0,1,0],[2,0,0],[3,0,2],[2,1,1],[0,0,2]],
+    M: [[7,5,3],[3,2,2],[9,0,2],[2,2,2],[4,3,3]], V: [3,3,2] };
+  var EX2 = { n: 3, m: 2, A: [[1,0],[0,1],[1,1]], M: [[2,2],[2,2],[2,2]], V: [0,0] };
+
+  var n = 5, m = 3, A = [], M = [], V = [];
+  var sim = null, simActive = false, busy = false, playing = false, speed = 1;
+  var $ = function (id) { return document.getElementById(id); };
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function T(ms) { return sleep(ms / speed); }
+  function rn(j) { return String.fromCharCode(65 + j); }
+  function fmt(v) { return '(' + Array.prototype.slice.call(v, 0, m).join(', ') + ')'; }
+  function fmtSeq(s) { return s.map(function (k) { return 'P' + k; }).join(' \u2192 '); }
+  function need(i) { var o = []; for (var j = 0; j < m; j++) o.push(M[i][j] - A[i][j]); return o; }
+
+  function zeroState() {
+    A = []; M = [];
+    for (var i = 0; i < MAXP; i++) { A.push(new Array(MAXR).fill(0)); M.push(new Array(MAXR).fill(0)); }
+    V = new Array(MAXR).fill(0);
+  }
+  zeroState();
+  function setState(e) {
+    zeroState(); n = e.n; m = e.m;
+    for (var i = 0; i < n; i++) for (var j = 0; j < m; j++) { A[i][j] = e.A[i][j]; M[i][j] = e.M[i][j]; }
+    for (j = 0; j < m; j++) V[j] = e.V[j];
+  }
+  function randomState() {
+    zeroState();
+    n = 3 + Math.floor(Math.random() * 4);
+    m = 2 + Math.floor(Math.random() * 3);
+    var Tt = [], left = [], i, j;
+    for (j = 0; j < m; j++) { Tt[j] = 5 + Math.floor(Math.random() * 6); left[j] = Tt[j]; }
+    for (i = 0; i < n; i++) for (j = 0; j < m; j++) {
+      var mx = Math.floor(Math.random() * (Tt[j] + 1));
+      var a = Math.floor(Math.random() * (mx + 1) * 0.7);
+      if (a > left[j]) a = left[j];
+      left[j] -= a; M[i][j] = mx; A[i][j] = a;
+    }
+    for (j = 0; j < m; j++) V[j] = left[j];
+  }
+
+  /* ---------- narration, log ---------- */
+  function say(html, kind) { var e = $('narr'); e.className = 'narr' + (kind ? ' ' + kind : ''); e.innerHTML = html; }
+  function log(text) {
+    var l = $('log'), d = document.createElement('div'); d.textContent = text; l.appendChild(d);
+    while (l.childNodes.length > 300) l.removeChild(l.firstChild);
+    l.scrollTop = l.scrollHeight;
+  }
+  var IDLE = 'Press <b>Step</b> to check one process, or <b>Play</b> to run the whole safety check. Any number in the table can be edited first.';
+
+  /* ---------- build DOM for the current shape ---------- */
+  function buildAll() {
+    var i, j, h = '';
+    h += '<thead><tr><th rowspan="2" style="text-align:left">Process</th>';
+    h += '<th colspan="' + m + '" class="gs">Allocation</th><th colspan="' + m + '" class="gs">Max</th><th colspan="' + m + '" class="gs">Need</th><th rowspan="2" class="gs">Status</th></tr><tr>';
+    for (var g = 0; g < 3; g++) for (j = 0; j < m; j++) h += '<th' + (j === 0 ? ' class="gs"' : '') + '>' + rn(j) + '</th>';
+    h += '</tr></thead><tbody>';
+    for (i = 0; i < n; i++) {
+      h += '<tr id="row-' + i + '"><th class="pl" scope="row"><span class="dot" style="background:var(--p' + i + ')"></span>P' + i + '</th>';
+      for (j = 0; j < m; j++) h += '<td' + (j === 0 ? ' class="gs"' : '') + '><input class="cell" type="number" min="0" max="99" inputmode="numeric" id="a-' + i + '-' + j + '" data-k="A" data-i="' + i + '" data-j="' + j + '" aria-label="Allocation P' + i + ' ' + rn(j) + '"></td>';
+      for (j = 0; j < m; j++) h += '<td' + (j === 0 ? ' class="gs"' : '') + '><input class="cell" type="number" min="0" max="99" inputmode="numeric" id="m-' + i + '-' + j + '" data-k="M" data-i="' + i + '" data-j="' + j + '" aria-label="Max P' + i + ' ' + rn(j) + '"></td>';
+      for (j = 0; j < m; j++) h += '<td class="nd' + (j === 0 ? ' gs' : '') + '" id="n-' + i + '-' + j + '"></td>';
+      h += '<td class="gs"><span class="pill" id="st-' + i + '">-</span></td></tr>';
+    }
+    h += '</tbody><tfoot><tr><th scope="row">Available</th>';
+    for (j = 0; j < m; j++) h += '<td><input class="cell" type="number" min="0" max="99" inputmode="numeric" id="v-' + j + '" data-k="V" data-j="' + j + '" aria-label="Available ' + rn(j) + '"></td>';
+    h += '<td colspan="' + (2 * m + 1) + '"></td></tr></tfoot>';
+    $('tbl').innerHTML = h;
+    for (i = 0; i < n; i++) for (j = 0; j < m; j++) { $('a-' + i + '-' + j).value = A[i][j]; $('m-' + i + '-' + j).value = M[i][j]; }
+    for (j = 0; j < m; j++) $('v-' + j).value = V[j];
+
+    var w = '', b = '', lg = '';
+    for (j = 0; j < m; j++) {
+      w += '<div class="wchip"><span class="l">' + rn(j) + '</span><span class="v" id="w-' + j + '">0</span></div>';
+      b += '<div class="bar"><div class="meta"><span>Resource <b>' + rn(j) + '</b></span><span id="bm-' + j + '"></span></div><div class="track">';
+      for (i = 0; i < n; i++) b += '<div id="s-' + j + '-' + i + '" style="background:var(--p' + i + ')"></div>';
+      b += '<div class="pool" id="p-' + j + '"></div></div></div>';
+    }
+    for (i = 0; i < n; i++) lg += '<span><i style="background:var(--p' + i + ')"></i>P' + i + ' holds</span>';
+    lg += '<span><i style="background:var(--accent)"></i>Work pool</span>';
+    $('work').innerHTML = w; $('bars').innerHTML = b; $('legend').innerHTML = lg;
+
+    var sq = '';
+    for (var k = 0; k < n; k++) sq += '<div class="slot" id="slot-' + k + '"><span class="si">' + (k + 1) + '</span><span class="sp"></span></div>';
+    $('seq').innerHTML = sq;
+
+    var so = '', ri = '';
+    for (i = 0; i < n; i++) so += '<option value="' + i + '">P' + i + '</option>';
+    for (j = 0; j < m; j++) ri += '<label>' + rn(j) + '<input class="cell" type="number" min="0" max="99" inputmode="numeric" id="r-' + j + '" value="0" aria-label="Request for ' + rn(j) + '"></label>';
+    $('rproc').innerHTML = so; $('rin').innerHTML = ri;
+    $('pn').textContent = n; $('rn').textContent = m;
+    resetSteps();
+    refresh();
+  }
+
+  /* ---------- refresh: update numbers, bars, statuses without rebuilding inputs ---------- */
+  var lastWork = [];
+  function refresh() {
+    var i, j, tot = [];
+    for (j = 0; j < m; j++) { tot[j] = V[j]; for (i = 0; i < n; i++) tot[j] += A[i][j]; }
+
+    for (i = 0; i < n; i++) {
+      var row = $('row-' + i), cur = simActive && sim.cur === i;
+      for (j = 0; j < m; j++) {
+        var nd = M[i][j] - A[i][j], c = $('n-' + i + '-' + j);
+        var cls = 'nd' + (j === 0 ? ' gs' : '') + (nd < 0 ? ' neg' : '');
+        if (cur && sim.cmp) cls += sim.cmp[j] ? ' ok' : ' bad';
+        if (c.className !== cls) c.className = cls;
+        c.textContent = nd;
+        var inv = nd < 0;
+        $('a-' + i + '-' + j).classList.toggle('inv', inv);
+        $('m-' + i + '-' + j).classList.toggle('inv', inv);
+      }
+      row.classList.toggle('cur', cur);
+      row.classList.toggle('done', simActive && sim.fin[i]);
+      var p = $('st-' + i), txt = '-', pc = 'pill';
+      if (simActive) {
+        if (sim.fin[i]) { txt = 'Finished'; pc += ' fin'; }
+        else if (sim.over) { txt = 'Stuck'; pc += ' stuck'; }
+        else if (cur) { txt = 'Checking'; pc += ' checking'; }
+        else txt = 'Waiting';
+      }
+      p.textContent = txt; p.className = pc;
+    }
+
+    var cells = document.querySelectorAll('.cell');
+    for (i = 0; i < cells.length; i++) cells[i].disabled = busy;
+
+    for (j = 0; j < m; j++) {
+      var tj = tot[j] || 1, pool = simActive ? sim.work[j] : V[j], held = 0;
+      for (i = 0; i < n; i++) {
+        var h = (simActive && sim.fin[i]) ? 0 : A[i][j];
+        held += h;
+        var sg = $('s-' + j + '-' + i);
+        sg.style.width = (h / tj * 100) + '%';
+        sg.title = 'P' + i + ' holds ' + h + ' of ' + rn(j);
+      }
+      $('p-' + j).style.width = (pool / tj * 100) + '%';
+      $('bm-' + j).innerHTML = 'pool <b>' + pool + '</b> / held <b>' + held + '</b> / total <b>' + tot[j] + '</b>';
+      var wv = $('w-' + j);
+      if (lastWork[j] !== pool) {
+        wv.textContent = pool;
+        if (lastWork[j] !== undefined) { wv.classList.remove('bump'); void wv.offsetWidth; wv.classList.add('bump'); }
+        lastWork[j] = pool;
+      }
+    }
+    $('wcap').textContent = simActive ? 'Work (available + released)' : 'Available';
+
+    for (var k = 0; k < n; k++) {
+      var s = $('slot-' + k), sp = s.querySelector('.sp');
+      var has = simActive && sim.seq[k] !== undefined;
+      if (has) { sp.textContent = 'P' + sim.seq[k]; sp.style.background = 'var(--p' + sim.seq[k] + ')'; }
+      s.classList.toggle('filled', has);
+    }
+
+    $('bStep').disabled = busy || playing;
+    $('bPlay').disabled = busy && !playing;
+    $('bPlay').textContent = playing ? 'Pause' : 'Play';
+    $('bReset').disabled = busy;
+    $('rsend').disabled = busy;
+    var sc = document.querySelectorAll('#scen .btn, .stepper .btn');
+    for (i = 0; i < sc.length; i++) sc[i].disabled = busy;
+  }
+
+  /* ---------- calls to the C backend ---------- */
+  async function api(path, extra) {
+    var a = [], x = [], i, j;
+    for (i = 0; i < n; i++) for (j = 0; j < m; j++) { a.push(A[i][j]); x.push(M[i][j]); }
+    var url = path + '?n=' + n + '&m=' + m + '&v=' + V.slice(0, m) + '&a=' + a + '&x=' + x + (extra || '');
+    try {
+      var res = await fetch(url);
+      if (!res.ok) throw new Error(res.status);
+      return await res.json();
+    } catch (e) {
+      say('Cannot reach the C backend. Check that the server is running, then try again.', 'bad');
+      return null;
+    }
+  }
+
+  /* ---------- safety algorithm, animated ---------- */
+  function validate() {
+    for (var i = 0; i < n; i++) for (var j = 0; j < m; j++)
+      if (M[i][j] - A[i][j] < 0) {
+        say('Allocation is above Max for <b>P' + i + '</b> on resource <b>' + rn(j) + '</b>. Fix that cell first.', 'warn');
+        return false;
+      }
+    return true;
+  }
+  function newSim(trace) {
+    sim = { trace: trace, at: 0, work: V.slice(0, m), fin: new Array(MAXP).fill(false), seq: [], cur: -1, cmp: null, over: false, safe: false };
+    simActive = true;
+    $('verdict').hidden = true;
+    lastWork = [];
+    log('Safety check started with Work = ' + fmt(V) + '.');
+  }
+  function stopSim() {
+    playing = false; simActive = false; sim = null; lastWork = [];
+    $('verdict').hidden = true;
+    say(IDLE);
+  }
+  function finishSim(safe, stuckList) {
+    sim.over = true; sim.safe = safe; sim.cur = -1; sim.cmp = null;
+    var v = $('verdict');
+    v.hidden = false; v.className = 'verdict ' + (safe ? 'safe' : 'unsafe');
+    if (safe) {
+      v.textContent = 'SAFE. Every process can finish in this order: ' + fmtSeq(sim.seq);
+      say('Every process finished. The state is <b>SAFE</b>.', 'good');
+      log('SAFE with sequence ' + fmtSeq(sim.seq));
+    } else {
+      v.textContent = 'UNSAFE. ' + stuckList.map(function (k) { return 'P' + k; }).join(', ') + ' cannot finish, so the system may deadlock.';
+      say('None of the remaining processes can finish. The state is <b>UNSAFE</b>.', 'bad');
+      log('UNSAFE: ' + stuckList.join(',') + ' stuck with Work ' + fmt(sim.work));
+    }
+  }
+  async function doStep() {
+    if (!validate()) return false;
+    if (!simActive || sim.over) {
+      var data = await api('/safety');
+      if (!data) return false;
+      newSim(data.trace);
+    }
+    var step = sim.trace[sim.at++], i = step.p, j, k;
+    var nd = need(i);
+    sim.cur = i;
+    sim.cmp = nd.map(function (x, jj) { return x <= sim.work[jj]; });
+    say('Checking <b>P' + i + '</b>: is Need <b>' + fmt(nd) + '</b> within Work <b>' + fmt(sim.work) + '</b>?');
+    refresh();
+    await T(1200);
+
+    if (step.ok) {
+      say('Yes. <b>P' + i + '</b> can finish and gives back <b>' + fmt(A[i]) + '</b>.', 'good');
+      log('P' + i + ': Need ' + fmt(nd) + ' <= Work ' + fmt(sim.work) + ', can finish.');
+      await T(800);
+      for (j = 0; j < m; j++) sim.work[j] += A[i][j];
+      sim.fin[i] = true; sim.seq.push(i); sim.cmp = null; sim.cur = -1;
+      refresh();
+      say('<b>P' + i + '</b> finished. Work is now <b>' + fmt(sim.work) + '</b>.', 'good');
+      log('  releases ' + fmt(A[i]) + ', Work = ' + fmt(sim.work));
+      await T(1000);
+      var all = true;
+      for (k = 0; k < n; k++) if (!sim.fin[k]) { all = false; break; }
+      if (all) { finishSim(true); refresh(); }
+    } else {
+      var why = [];
+      for (j = 0; j < m; j++) if (nd[j] > sim.work[j]) why.push(rn(j) + ' needs ' + nd[j] + ' but Work has ' + sim.work[j]);
+      say('<b>P' + i + '</b> cannot finish yet (' + why.join('; ') + '). Skipping it for now.', 'bad');
+      log('P' + i + ': Need ' + fmt(nd) + ' not <= Work ' + fmt(sim.work) + ' (' + why.join('; ') + ')');
+      await T(1300);
+      sim.cmp = null; sim.cur = -1;
+      var left = [];
+      for (k = 0; k < n; k++) if (!sim.fin[k]) left.push(k);
+      if (sim.at >= sim.trace.length) finishSim(false, left);
+      refresh();
+    }
+    return true;
+  }
+  async function stepOnce() {
+    if (busy || playing) return;
+    busy = true; refresh();
+    try { await doStep(); } finally { busy = false; refresh(); }
+  }
+  async function playAll() {
+    if (playing) { playing = false; refresh(); return; }
+    if (busy) return;
+    if (simActive && sim.over) stopSim();
+    playing = true; refresh();
+    while (playing && !(simActive && sim.over)) {
+      busy = true; refresh();
+      var ok = false;
+      try { ok = await doStep(); } finally { busy = false; }
+      refresh();
+      if (!ok || !playing) break;
+      if (simActive && sim.over) break;
+      await T(350);
+    }
+    playing = false; refresh();
+  }
+
+  /* ---------- resource-request lab ---------- */
+  function setStep(k, state, detail) {
+    var li = $('rs' + k);
+    li.className = 'st-' + state;
+    li.querySelector('.ic').textContent = state === 'pass' ? '\u2713' : state === 'fail' ? '\u2715' : state === 'active' ? '...' : '\u00b7';
+    li.querySelector('.dt').textContent = detail || '';
+  }
+  function resetSteps() {
+    for (var k = 1; k <= 4; k++) setStep(k, 'pending', '');
+    $('rres').hidden = true;
+  }
+  function banner(text, kind) { var b = $('rres'); b.hidden = false; b.className = 'banner ' + kind; b.textContent = text; }
+  async function sendRequest() {
+    if (busy) return;
+    playing = false;
+    if (!validate()) return;
+    stopSim();
+    busy = true; refresh(); resetSteps();
+    var i = parseInt($('rproc').value, 10), R = [], j;
+    for (j = 0; j < m; j++) { var x = parseInt($('r-' + j).value, 10); R.push(isNaN(x) || x < 0 ? 0 : x); }
+    try {
+      var zero = R.every(function (x) { return x === 0; });
+      if (zero) { banner('Enter at least one requested instance.', 'warn'); return; }
+      var nd = need(i);
+      var res = await api('/request', '&p=' + i + '&r=' + R);
+      if (!res) return;
+      say('<b>P' + i + '</b> requests <b>' + fmt(R) + '</b>.');
+      log('P' + i + ' requests ' + fmt(R));
+
+      setStep(1, 'active'); await T(800);
+      if (res.status === 'over_need') {
+        setStep(1, 'fail', 'Request ' + fmt(R) + ' but Need is ' + fmt(nd));
+        banner('DENIED. P' + i + ' went over its declared maximum claim.', 'bad');
+        say('<b>Denied.</b> P' + i + ' asked for more than its remaining Need.', 'bad');
+        log('DENIED: request above Need'); return;
+      }
+      setStep(1, 'pass', fmt(R) + ' <= ' + fmt(nd));
+
+      setStep(2, 'active'); await T(800);
+      if (res.status === 'wait') {
+        setStep(2, 'fail', 'Request ' + fmt(R) + ' but Available is ' + fmt(V));
+        banner('WAIT. P' + i + ' must wait because the resources are not available yet.', 'warn');
+        say('<b>Wait.</b> Not enough resources are available right now.', 'warn');
+        log('WAIT: request above Available'); return;
+      }
+      setStep(2, 'pass', fmt(R) + ' <= ' + fmt(V));
+
+      setStep(3, 'active');
+      var Vold = V.slice();
+      for (j = 0; j < m; j++) { V[j] -= R[j]; A[i][j] += R[j]; }
+      refresh(); await T(1200);
+      setStep(3, 'pass', 'Available ' + fmt(V));
+
+      setStep(4, 'active'); await T(1000);
+      if (res.safe) {
+        setStep(4, 'pass', 'Sequence ' + fmtSeq(res.seq));
+        banner('GRANTED. The state stays safe (' + fmtSeq(res.seq) + ').', 'good');
+        say('<b>Granted.</b> P' + i + ' gets ' + fmt(R) + ' and the state is still safe.', 'good');
+        log('GRANTED, safe sequence ' + fmtSeq(res.seq));
+        syncInputs();
+      } else {
+        setStep(4, 'fail', 'No process order lets everyone finish');
+        banner('NOT GRANTED. Resources are free, but allocating them would leave an unsafe state.', 'bad');
+        say('<b>Not granted.</b> Rolling the request back.', 'bad');
+        log('NOT GRANTED: would be unsafe, rolled back');
+        await T(1100);
+        for (j = 0; j < m; j++) { V[j] = Vold[j]; A[i][j] -= R[j]; }
+        refresh();
+      }
+    } finally { busy = false; refresh(); }
+  }
+  function syncInputs() {
+    var i, j;
+    for (i = 0; i < n; i++) for (j = 0; j < m; j++) { $('a-' + i + '-' + j).value = A[i][j]; $('m-' + i + '-' + j).value = M[i][j]; }
+    for (j = 0; j < m; j++) $('v-' + j).value = V[j];
+  }
+
+  /* ---------- wiring ---------- */
+  $('tbl').addEventListener('input', function (e) {
+    var x = e.target;
+    if (!x.classList || !x.classList.contains('cell') || busy) return;
+    var v = parseInt(x.value, 10);
+    if (isNaN(v) || v < 0) v = 0;
+    if (v > 99) v = 99;
+    var k = x.dataset.k, i = +x.dataset.i, j = +x.dataset.j;
+    if (k === 'A') A[i][j] = v; else if (k === 'M') M[i][j] = v; else V[j] = v;
+    if (simActive || playing) { stopSim(); resetSteps(); }
+    refresh();
+  });
+  $('tbl').addEventListener('change', function (e) {
+    var x = e.target;
+    if (!x.dataset || !x.dataset.k) return;
+    var k = x.dataset.k, i = +x.dataset.i, j = +x.dataset.j;
+    x.value = k === 'A' ? A[i][j] : k === 'M' ? M[i][j] : V[j];
+  });
+  $('bStep').addEventListener('click', stepOnce);
+  $('bPlay').addEventListener('click', playAll);
+  $('bReset').addEventListener('click', function () { if (busy) return; stopSim(); resetSteps(); refresh(); });
+  $('rsend').addEventListener('click', sendRequest);
+  $('spd').addEventListener('input', function (e) { speed = parseFloat(e.target.value); $('spdv').textContent = speed + 'x'; });
+
+  function load(name) {
+    if (busy) return;
+    playing = false; simActive = false; sim = null; lastWork = [];
+    $('verdict').hidden = true;
+    if (name === 'ex1') setState(EX1); else if (name === 'ex2') setState(EX2); else randomState();
+    log('Loaded ' + (name === 'ex1' ? 'textbook example' : name === 'ex2' ? 'unsafe example' : 'random state') + '.');
+    say(IDLE);
+    buildAll();
+  }
+  $('scen').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (b && b.dataset.sc) load(b.dataset.sc);
+  });
+  function resize(dn, dm) {
+    if (busy) return;
+    var nn = Math.min(MAXP, Math.max(1, n + dn)), mm = Math.min(MAXR, Math.max(1, m + dm)), i, j;
+    if (nn === n && mm === m) return;
+    if (nn < n) for (i = nn; i < n; i++) for (j = 0; j < MAXR; j++) { A[i][j] = 0; M[i][j] = 0; }
+    if (mm < m) { for (i = 0; i < MAXP; i++) { A[i][mm] = 0; M[i][mm] = 0; } V[mm] = 0; }
+    n = nn; m = mm;
+    playing = false; simActive = false; sim = null; lastWork = [];
+    $('verdict').hidden = true;
+    say(IDLE);
+    buildAll();
+  }
+  $('pm').addEventListener('click', function () { resize(-1, 0); });
+  $('pp').addEventListener('click', function () { resize(1, 0); });
+  $('rm').addEventListener('click', function () { resize(0, -1); });
+  $('rp').addEventListener('click', function () { resize(0, 1); });
+
+  setState(EX1);
+  say(IDLE);
+  buildAll();
+})();
+</script>
+
+</body></html>
